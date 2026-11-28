@@ -1,0 +1,13 @@
+.unsubscribe-page { display: flex; align-items: center; justify-content: center; min-height: 70vh; padding: 24px 16px; }
+.unsubscribe-card { width: 100%; max-width: 440px; display: flex; flex-direction: column; align-items: center; gap: 14px; padding: 36px 28px; text-align: center; }
+.unsubscribe-card h1 { margin: 0; font-size: 22px; color: var(--text-dark); }
+.unsubscribe-card p { margin: 0; font-size: 14px; line-height: 1.6; color: var(--text-mid); }
+.unsubscribe-card .btn-primary, .unsubscribe-card .btn-outline { padding: 11px 26px; }
+.unsubscribe-card .btn-primary:disabled { opacity: .6; cursor: wait; }
+.us-icon { color: var(--primary); }
+.us-ok { color: #1E8E5A; }
+.us-bad { color: #C0392B; }
+[data-theme="dark"] .us-ok { color: #4FD08F; }
+[data-theme="dark"] .us-bad { color: #FF8A6B; }
+.us-cancel { font-size: 13px; font-weight: 600; color: var(--text-mid); }
+.us-cancel:hover { color: var(--primary); }

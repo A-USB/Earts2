@@ -6,6 +6,7 @@ import { useAuth } from '../context/AuthContext';
 import Avatar from '../components/Avatar';
 import AvatarPicker from '../components/AvatarPicker';
 import VerificationCard from '../components/VerificationCard';
+import EmailPreferences from '../components/EmailPreferences';
 import { AVATAR_PRESETS } from '../utils/avatarPresets';
 import AvatarCropModal from '../components/AvatarCropModal';
 import { validateAvatarFile } from '../utils/cropAvatarImage';
@@ -260,31 +261,9 @@ export default function Settings() {
 
             {tab === 'notifications' && (
               <div className="settings-section">
-                <h3>Notification Preferences</h3>
-                <p className="section-desc">Choose what you hear about and how.</p>
-                <div className="notif-list">
-                  {(user.accountType === 'collector' ? [
-                    { label: 'New artwork from followed artists', desc: 'When an artist you follow shares new work' },
-                    { label: 'Purchase updates', desc: 'Confirmations and updates about your orders' },
-                  ] : [
-                    { label: 'New follower', desc: 'When someone follows your profile' },
-                    { label: 'Artwork liked', desc: 'When someone likes your artwork' },
-                    { label: 'Artwork comments', desc: 'When someone comments on your artwork' },
-                    { label: 'Sale made', desc: 'When one of your artworks is purchased' },
-                    { label: 'Product announcements', desc: "New features and updates from Earts" },
-                  ]).map(n => (
-                    <div key={n.label} className="notif-item">
-                      <div>
-                        <strong>{n.label}</strong>
-                        <span>{n.desc}</span>
-                      </div>
-                      <label className="toggle">
-                        <input type="checkbox" defaultChecked />
-                        <span className="toggle-slider" />
-                      </label>
-                    </div>
-                  ))}
-                </div>
+                <h3>Email notifications</h3>
+                <p className="section-desc">Notifications in the app are always on. Choose what we also email you about.</p>
+                <EmailPreferences />
               </div>
             )}
 

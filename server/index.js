@@ -35,6 +35,9 @@ const {
   ChallengeVote
 } = require('./db');
 
+const { registerModelHook } = require('./memoryStore');
+const { createEmailNotifier, CATEGORIES: EMAIL_CATEGORIES, resolvePrefs, maskEmail } = require('./emailNotifier');
+
 const app = express();
 const PORT = process.env.PORT || 5000;
 const SECRET = process.env.JWT_SECRET || (process.env.NODE_ENV === 'production' ? '' : 'earts_secret_2024');
@@ -2145,6 +2148,71 @@ app.post('/api/challenges/:id/vote', auth, async (req, res) => {
   }
 });
 
+// ================= EMAIL NOTIFICATIONS =================
+// In-app notifications always happen. Emails are opt-in per category (see emailNotifier.js).
+const emailNotifier = createEmailNotifier({ User, secret: SECRET });
+registerModelHook('Notification', (notification) => emailNotifier.onNotification(notification));
+
+app.get('/api/email/preferences', auth, async (req, res) => {
+  try {
+    const user = await User.findById(req.userId);
+    if (!user) return res.status(404).json({ error: 'User not found' });
+    res.json({
+      prefs: resolvePrefs(user),
+      categories: Object.entries(EMAIL_CATEGORIES).map(([id, info]) => ({ id, ...info })),
+      address: maskEmail(user.email),
+      deliveryConfigured: emailNotifier.mode === 'resend'
+    });
+  } catch (err) {
+    res.status(500).json({ error: 'Unable to load your email settings right now.' });
+  }
+});
+
+app.put('/api/email/preferences', auth, async (req, res) => {
+  try {
+    const body = req.body || {};
+    const keys = Object.keys(body);
+    if (keys.length === 0 || keys.some(key => !EMAIL_CATEGORIES[key])) return res.status(400).json({ error: 'Unknown email setting.' });
+    if (keys.some(key => typeof body[key] !== 'boolean')) return res.status(400).json({ error: 'Each setting must be on or off.' });
+
+    const user = await User.findById(req.userId);
+    if (!user) return res.status(404).json({ error: 'User not found' });
+    user.emailPrefs = { ...resolvePrefs(user), ...body };
+    await user.save();
+    res.json({ prefs: resolvePrefs(user) });
+  } catch (err) {
+    res.status(500).json({ error: 'Unable to save your email settings right now.' });
+  }
+});
+
+app.post('/api/email/test', auth, limitAuthRequests(3, 60 * 60 * 1000), async (req, res) => {
+  try {
+    const user = await User.findById(req.userId);
+    if (!user) return res.status(404).json({ error: 'User not found' });
+    const result = await emailNotifier.sendTest(user);
+    res.json({ sent: Boolean(result.sent), mode: result.mode, reason: result.reason || null, address: maskEmail(user.email) });
+  } catch (err) {
+    res.status(500).json({ error: 'Unable to send a test email right now.' });
+  }
+});
+
+// One-click unsubscribe from the link in every email (works without signing in; protected by a signed token)
+app.post('/api/email/unsubscribe', limitAuthRequests(20, 15 * 60 * 1000), async (req, res) => {
+  try {
+    const { u, c, t } = req.body || {};
+    if (typeof u !== 'string' || !emailNotifier.verifyUnsubscribe(u, c, t)) {
+      return res.status(400).json({ error: 'This unsubscribe link is not valid.' });
+    }
+    const user = await User.findById(u).catch(() => null);
+    if (!user) return res.status(400).json({ error: 'This unsubscribe link is not valid.' });
+    user.emailPrefs = { ...resolvePrefs(user), [c]: false };
+    await user.save();
+    res.json({ category: c, label: EMAIL_CATEGORIES[c].label });
+  } catch (err) {
+    res.status(500).json({ error: 'Unable to update your email settings right now.' });
+  }
+});
+
 // ================= ARTWORKS ROUTES =================
 const escapeRegex = (value) => String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
@@ -2666,6 +2734,7 @@ app.post('/api/messages/with/:username', auth, limitAuthRequests(30, 60 * 1000),
       read: false,
       createdAt: Date.now()
     });
+    emailNotifier.onMessage({ recipientId: other.id, senderId: req.userId }); // opt-in, throttled, never blocks the reply
     res.status(201).json(message.toJSON());
   } catch (err) {
     res.status(500).json({ error: err.message });

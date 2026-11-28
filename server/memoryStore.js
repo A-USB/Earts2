@@ -410,6 +410,26 @@ async function seedMemoryStore() {
   console.log('⚡ In-Memory demo store initialized! Demo accounts ready.');
 }
 
+// Hooks run (fire-and-forget) after a model's create / insertMany succeeds, in memory and MongoDB mode alike.
+// Used to send email for in-app notifications from a single place.
+const modelHooks = {};
+
+function registerModelHook(modelName, fn) {
+  (modelHooks[modelName] = modelHooks[modelName] || []).push(fn);
+}
+
+function runModelHooks(modelName, result) {
+  const hooks = modelHooks[modelName];
+  if (!hooks || !hooks.length) return;
+  for (const doc of [].concat(result || [])) {
+    for (const hook of hooks) {
+      setImmediate(() => {
+        try { Promise.resolve(hook(doc)).catch(() => {}); } catch { /* a hook must never break the request */ }
+      });
+    }
+  }
+}
+
 // Model Proxy Helper: Routes calls to Mongoose if connected, else MemoryCollection
 function createModelProxy(modelName, mongooseModel, memoryCollection) {
   return new Proxy(mongooseModel, {
@@ -417,14 +437,25 @@ function createModelProxy(modelName, mongooseModel, memoryCollection) {
       const isMongooseConnected = Boolean(
         target.db && target.db.readyState === 1
       );
+      const hooked = (prop === 'create' || prop === 'insertMany') && modelHooks[modelName]?.length > 0;
 
       if (isMongooseConnected) {
-        return target[prop];
+        if (!hooked) return target[prop];
+        return async (...args) => {
+          const result = await target[prop](...args);
+          runModelHooks(modelName, result);
+          return result;
+        };
       }
 
       // Delegate to memoryCollection
       if (typeof memoryCollection[prop] === 'function') {
-        return (...args) => memoryCollection[prop](...args);
+        if (!hooked) return (...args) => memoryCollection[prop](...args);
+        return async (...args) => {
+          const result = await memoryCollection[prop](...args);
+          runModelHooks(modelName, result);
+          return result;
+        };
       }
       return target[prop];
     }
@@ -435,6 +466,7 @@ module.exports = {
   memoryStore,
   seedMemoryStore,
   createModelProxy,
+  registerModelHook,
   INITIAL_USERS,
   INITIAL_ARTWORKS,
   INITIAL_PRODUCTS

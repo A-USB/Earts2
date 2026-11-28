@@ -19,6 +19,13 @@ const userSchema = new mongoose.Schema({
   tags: [{ type: String }],
   tools: [{ type: String }],
   availableFor: [{ type: String }],
+  // Email notification opt-ins (all off until the person turns them on in Settings)
+  emailPrefs: {
+    messages: { type: Boolean, default: false },
+    orders: { type: Boolean, default: false },
+    commissions: { type: Boolean, default: false },
+    updates: { type: Boolean, default: false }
+  },
   followers: { type: Number, default: 0 },
   following: { type: Number, default: 0 },
   artworksSold: { type: Number, default: 0 },
