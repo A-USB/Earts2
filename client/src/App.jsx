@@ -24,6 +24,7 @@ import Commissions from './pages/Commissions'
 import Analytics from './pages/Analytics'
 import Challenges from './pages/Challenges'
 import ChallengeDetail from './pages/ChallengeDetail'
+import Unsubscribe from './pages/Unsubscribe'
 import Logout from './pages/Logout'
 import NotFound from './pages/NotFound'
 import Moderation from './pages/Moderation'
@@ -75,6 +76,7 @@ function Layout() {
       <Route path="/feed" element={<ProtectedRoute><Feed /></ProtectedRoute>} />
       <Route path="/marketplace" element={<Marketplace />} />
       <Route path="/search" element={<ArtistSearch />} />
+      <Route path="/unsubscribe" element={<Unsubscribe />} />
       <Route path="/challenges" element={<Challenges />} />
       <Route path="/challenges/:id" element={<ChallengeDetail />} />
       <Route path="/profile/:username" element={<Profile />} />
