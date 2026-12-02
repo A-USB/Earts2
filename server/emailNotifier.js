@@ -151,10 +151,9 @@ function createEmailNotifier({ User, secret, env = process.env, fetchImpl = glob
     if (!user || !user.email || !resolvePrefs(user)[category]) return { sent: false, reason: 'not-subscribed' };
     if (!allowed(String(user.id), dedupeKey, windowMs)) return { sent: false, reason: 'rate-limited' };
     const content = render({ user, category, heading, line, buttonLabel, buttonPath });
+    record(String(user.id), dedupeKey);
     try {
-      const result = await deliver({ to: user.email, subject: oneLine(subject), text: content.text, html: content.html, unsubscribeUrl: content.unsubscribeUrl });
-      if (result.sent) record(String(user.id), dedupeKey);
-      return result;
+      return await deliver({ to: user.email, subject: oneLine(subject), text: content.text, html: content.html, unsubscribeUrl: content.unsubscribeUrl });
     } catch (err) {
       logger.error(`[email] delivery failed: ${err.message}`);
       return { sent: false, reason: 'failed' };
@@ -213,9 +212,9 @@ function createEmailNotifier({ User, secret, env = process.env, fetchImpl = glob
       line: 'This is a test email. If you can read this, notifications you turn on will reach this address.',
       buttonLabel: 'Open Earts', buttonPath: '/'
     });
+    record(String(user.id), null);
     try {
       const result = await deliver({ to: user.email, subject: 'Test email from Earts', text: content.text, html: content.html, unsubscribeUrl: content.unsubscribeUrl });
-      if (result.sent) record(String(user.id), null);
       return { ...result, mode: result.mode || mode };
     } catch (err) {
       logger.error(`[email] test email failed: ${err.message}`);
