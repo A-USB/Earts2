@@ -370,6 +370,7 @@ const memoryStore = {
   challenges: new MemoryCollection('challenges'),
   challengeEntries: new MemoryCollection('challengeEntries'),
   challengeVotes: new MemoryCollection('challengeVotes'),
+  blocks: new MemoryCollection('blocks'),
   follows: new MemoryCollection('follows'),
   likes: new MemoryCollection('likes'),
   collections: new MemoryCollection('collections'),
