@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Save, User, Palette, Bell, Lock, LogOut, Camera, Check, BadgeCheck } from 'lucide-react';
+import { Save, User, Palette, Bell, Lock, LogOut, Camera, Check, BadgeCheck, UserX } from 'lucide-react';
 import { api } from '../utils/api';
 import { useAuth } from '../context/AuthContext';
 import Avatar from '../components/Avatar';
@@ -8,6 +8,7 @@ import AvatarPicker from '../components/AvatarPicker';
 import AvatarCropper from '../components/AvatarCropper';
 import VerificationCard from '../components/VerificationCard';
 import EmailPreferences from '../components/EmailPreferences';
+import BlockedUsers from '../components/BlockedUsers';
 import { AVATAR_PRESETS } from '../utils/avatarPresets';
 import { loadAvatarSource, renderAvatarCrop } from '../utils/prepareAvatarImage';
 import './Settings.css';
@@ -17,6 +18,7 @@ const TABS = [
   { id: 'appearance', label: 'Appearance', icon: <Palette size={16}/> },
   { id: 'notifications', label: 'Notifications', icon: <Bell size={16}/> },
   { id: 'verification', label: 'Verification', icon: <BadgeCheck size={16}/>, artistOnly: true },
+  { id: 'blocked', label: 'Blocked users', icon: <UserX size={16}/> },
   { id: 'security', label: 'Security', icon: <Lock size={16}/> },
 ];
 
@@ -283,6 +285,14 @@ export default function Settings() {
                 <h3>Email notifications</h3>
                 <p className="section-desc">Notifications in the app are always on. Choose what we also email you about.</p>
                 <EmailPreferences />
+              </div>
+            )}
+
+            {tab === 'blocked' && (
+              <div className="settings-section">
+                <h3>Blocked users</h3>
+                <p className="section-desc">People you block can’t message, follow or comment on your work, and you won’t see theirs.</p>
+                <BlockedUsers />
               </div>
             )}
 
