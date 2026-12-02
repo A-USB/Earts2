@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useParams, Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { Edit2, Share2, Plus, Heart, ShoppingBag, Pin, PinOff, FolderPlus, X, Camera, MapPin, Sparkles, Palette, MessageSquare, Check, Layers } from 'lucide-react';
+import { Edit2, Share2, Plus, Heart, ShoppingBag, Pin, PinOff, FolderPlus, X, Camera, MapPin, Sparkles, Palette, MessageSquare, Check, Layers, Ban } from 'lucide-react';
 import { api } from '../utils/api';
 import { useAuth } from '../context/AuthContext';
 import Avatar from '../components/Avatar';
@@ -16,6 +16,8 @@ import CommissionRequestModal from '../components/CommissionRequestModal';
 import ReviewsPanel from '../components/ReviewsPanel';
 import VerifiedBadge from '../components/VerifiedBadge';
 import ProcessGallery from '../components/ProcessGallery';
+import BlockModal from '../components/BlockModal';
+import '../components/BlockedUsers.css';
 import PendingReviews from '../components/PendingReviews';
 import CreatePostModal from '../components/CreatePostModal';
 import IconTile from '../components/IconTile';
@@ -118,6 +120,9 @@ export default function Profile() {
   const [orders, setOrders] = useState([]);
   const [collectorTab, setCollectorTab] = useState('Saved');
   const [showCommission, setShowCommission] = useState(false);
+  const [blocked, setBlocked] = useState(false);
+  const [showBlock, setShowBlock] = useState(false);
+  const [unblockBusy, setUnblockBusy] = useState(false);
 
   // Artist-only extras
   const [collections, setCollections] = useState([]);
@@ -125,6 +130,19 @@ export default function Profile() {
 
   // Follow state (viewing someone else)
   const [isFollowing, setIsFollowing] = useState(false);
+  useEffect(() => { setBlocked(Boolean(profile?.blockedByMe)); }, [profile?.id, profile?.blockedByMe]);
+
+  const handleUnblock = async () => {
+    setUnblockBusy(true);
+    try {
+      await api.delete(`/blocks/${encodeURIComponent(profile.username)}`);
+      setBlocked(false);
+    } catch (error) {
+      console.error('Failed to unblock:', error);
+    } finally {
+      setUnblockBusy(false);
+    }
+  };
   const [followBusy, setFollowBusy] = useState(false);
 
   const isOwn = Boolean(me && (me.username === username || (profile && me.id === profile.id)));
@@ -350,6 +368,17 @@ export default function Profile() {
                     <ReportAction targetType="user" targetId={profile.username} />
                   </>
                 ) : (
+                  blocked ? (
+                    <>
+                      <button className="btn-outline profile-action-btn" onClick={handleUnblock} disabled={unblockBusy}>
+                        <Ban size={15} /> {unblockBusy ? 'Unblocking…' : 'Unblock'}
+                      </button>
+                      <button className="btn-ghost profile-action-icon" onClick={handleShare} title="Share profile link" aria-label="Copy profile link">
+                        {copied ? <Check size={16} color="#27AE60" /> : <Share2 size={16} />}
+                        {copied && <span className="copied-tooltip">Copied!</span>}
+                      </button>
+                    </>
+                  ) : (
                   <>
                     {!isCollector && <button
                       className={isFollowing ? 'btn-outline profile-action-btn' : 'btn-primary profile-action-btn'}
@@ -376,7 +405,16 @@ export default function Profile() {
                       {copied ? <Check size={16} color="#27AE60" /> : <Share2 size={16} />}
                       {copied && <span className="copied-tooltip">Copied!</span>}
                     </button>
+                    {me && (
+                      <>
+                        <button className="btn-ghost profile-action-icon" onClick={() => setShowBlock(true)} title="Block this person" aria-label={`Block ${profile.firstName}`}>
+                          <Ban size={16} />
+                        </button>
+                        <ReportAction targetType="user" targetId={profile.username} />
+                      </>
+                    )}
                   </>
+                  )
                 )}
               </div>
             </div>
@@ -425,6 +463,13 @@ export default function Profile() {
             </div>
           </div>
         </div>
+
+        {blocked && !isOwn && (
+          <div className="profile-blocked-banner" role="status">
+            <span>You blocked <strong>@{profile.username}</strong>. They can’t message you, follow you, comment on your work or send you commission requests.</span>
+            <button type="button" className="btn-outline" onClick={handleUnblock} disabled={unblockBusy}>{unblockBusy ? 'Unblocking…' : 'Unblock'}</button>
+          </div>
+        )}
 
         {/* ================= 2. LOWER CONTENT (2-COLUMN LAYOUT) ================= */}
         <div className="profile-main-grid">
@@ -619,6 +664,14 @@ export default function Profile() {
             setShowHang(false);
             setArtworks(prev => [newArtwork, ...prev]);
           }}
+        />
+      )}
+
+      {showBlock && (
+        <BlockModal
+          person={{ username: profile.username, name: `${profile.firstName} ${profile.lastName}`.trim() || profile.username }}
+          onClose={() => setShowBlock(false)}
+          onBlocked={() => { setBlocked(true); setIsFollowing(false); }}
         />
       )}
 
