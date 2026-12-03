@@ -21,6 +21,7 @@ const ProcessPost = require('./models/ProcessPost');
 const Challenge = require('./models/Challenge');
 const ChallengeEntry = require('./models/ChallengeEntry');
 const ChallengeVote = require('./models/ChallengeVote');
+const Block = require('./models/Block');
 const Follow = require('./models/Follow');
 const Like = require('./models/Like');
 const Collection = require('./models/Collection');
@@ -138,6 +139,7 @@ const ProxiedProcessPost = createModelProxy('ProcessPost', ProcessPost, memorySt
 const ProxiedChallenge = createModelProxy('Challenge', Challenge, memoryStore.challenges);
 const ProxiedChallengeEntry = createModelProxy('ChallengeEntry', ChallengeEntry, memoryStore.challengeEntries);
 const ProxiedChallengeVote = createModelProxy('ChallengeVote', ChallengeVote, memoryStore.challengeVotes);
+const ProxiedBlock = createModelProxy('Block', Block, memoryStore.blocks);
 const ProxiedFollow = createModelProxy('Follow', Follow, memoryStore.follows);
 const ProxiedLike = createModelProxy('Like', Like, memoryStore.likes);
 const ProxiedCollection = createModelProxy('Collection', Collection, memoryStore.collections);
@@ -164,6 +166,7 @@ module.exports = {
   Challenge: ProxiedChallenge,
   ChallengeEntry: ProxiedChallengeEntry,
   ChallengeVote: ProxiedChallengeVote,
+  Block: ProxiedBlock,
   Follow: ProxiedFollow,
   Like: ProxiedLike,
   Collection: ProxiedCollection,

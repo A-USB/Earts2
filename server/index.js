@@ -32,7 +32,8 @@ const {
   ProcessPost,
   Challenge,
   ChallengeEntry,
-  ChallengeVote
+  ChallengeVote,
+  Block
 } = require('./db');
 
 const { registerModelHook } = require('./memoryStore');
@@ -513,10 +514,15 @@ app.get('/api/users/search', async (req, res) => {
         { tools: match }
       ];
     }
-    const artists = await User.find(filter)
+    let artists = await User.find(filter)
       .select('username firstName lastName role accountType bio location avatar avatarSeed followers tags tools verified')
       .sort({ followers: -1, createdAt: -1 })
       .limit(40);
+    const searchViewerId = optionalUserId(req);
+    if (searchViewerId) {
+      const hidden = await blockedIdsFor(searchViewerId);
+      if (hidden.size) artists = artists.filter(artist => !hidden.has(String(artist.id)));
+    }
     const ids = artists.map(artist => artist.id);
     const allReviews = ids.length ? await Review.find({ artistId: { $in: ids } }) : [];
     res.json(artists.map(artist => {
@@ -539,8 +545,13 @@ app.get('/api/users/:username', async (req, res) => {
     }).sort({ pinned: -1, createdAt: -1 });
 
     const rating = user.accountType === 'artist' ? summarizeReviews(await Review.find({ artistId: user.id })) : null;
+    const profileViewerId = optionalUserId(req);
+    const blockedByMe = profileViewerId && profileViewerId !== user.id
+      ? Boolean(await Block.findOne({ blockerId: profileViewerId, blockedId: user.id }))
+      : false;
     res.json({
       ...user.toJSON(),
+      blockedByMe,
       ratingAverage: rating ? rating.average : null,
       ratingCount: rating ? rating.count : 0,
       artworks: artworks.map(a => withImageUrl(req, a.toJSON()))
@@ -609,6 +620,7 @@ app.post('/api/users/:username/follow', auth, async (req, res) => {
     if (!target) return res.status(404).json({ error: 'Target user not found' });
     if (target.accountType === 'collector') return res.status(403).json({ error: 'Explorer profiles cannot be followed' });
     if (target.id === req.userId) return res.status(400).json({ error: "Can't follow yourself" });
+    if (await isBlockedEitherWay(req.userId, target.id)) return res.status(403).json({ error: "You can't follow this person." });
 
     const existing = await Follow.findOne({ followerId: req.userId, followingId: target.id });
     if (existing) {
@@ -895,6 +907,7 @@ app.post('/api/commissions', auth, async (req, res) => {
     const artist = await User.findById(String(body.artistId || ''));
     if (!artist || artist.accountType !== 'artist') return res.status(404).json({ error: 'Artist not found' });
     if (artist.id === req.userId) return res.status(400).json({ error: 'You cannot commission yourself.' });
+    if (await isBlockedEitherWay(req.userId, artist.id)) return res.status(400).json({ error: 'This artist is not taking commissions right now.' });
     if (!(artist.availableFor || []).includes('Commissions')) {
       return res.status(400).json({ error: 'This artist is not taking commissions right now.' });
     }
@@ -1021,7 +1034,7 @@ async function resolveCollaborators(ownerId, incoming) {
     if (id === String(ownerId)) return { error: 'You cannot add yourself as a collaborator.' };
     let user = null;
     try { user = await User.findById(id); } catch { user = null; }
-    if (!user || user.accountType !== 'artist') return { error: 'One of the collaborators could not be found.' };
+    if (!user || user.accountType !== 'artist' || await isBlockedEitherWay(ownerId, user.id)) return { error: 'One of the collaborators could not be found.' };
     const share = entry.sharePercent === undefined || entry.sharePercent === '' ? 0 : Number(entry.sharePercent);
     list.push({ user, role: entry.role, sharePercent: share });
   }
@@ -2213,6 +2226,92 @@ app.post('/api/email/unsubscribe', limitAuthRequests(20, 15 * 60 * 1000), async 
   }
 });
 
+// ================= BLOCKING =================
+const MAX_BLOCKS = 500;
+
+// People this person has blocked
+async function blockedIdsFor(userId) {
+  const rows = await Block.find({ blockerId: userId });
+  return new Set(rows.map(row => String(row.blockedId)));
+}
+
+// People this person has blocked plus people who blocked them
+async function blockedBothWays(userId) {
+  const [mine, theirs] = await Promise.all([Block.find({ blockerId: userId }), Block.find({ blockedId: userId })]);
+  return new Set([...mine.map(row => String(row.blockedId)), ...theirs.map(row => String(row.blockerId))]);
+}
+
+async function isBlockedEitherWay(a, b) {
+  if (!a || !b) return false;
+  const [forward, backward] = await Promise.all([
+    Block.findOne({ blockerId: String(a), blockedId: String(b) }),
+    Block.findOne({ blockerId: String(b), blockedId: String(a) })
+  ]);
+  return Boolean(forward || backward);
+}
+
+const blockedPerson = (user, blockedAt) => ({
+  id: user.id,
+  username: user.username,
+  name: displayName(user),
+  avatar: user.avatar || null,
+  avatarSeed: user.avatarSeed || null,
+  blockedAt
+});
+
+app.get('/api/blocks', auth, async (req, res) => {
+  try {
+    const rows = (await Block.find({ blockerId: req.userId })).sort((a, b) => b.createdAt - a.createdAt);
+    const people = await Promise.all(rows.map(row => User.findById(row.blockedId).catch(() => null)));
+    res.json(rows.map((row, index) => (people[index] ? blockedPerson(people[index], row.createdAt) : null)).filter(Boolean));
+  } catch (err) {
+    res.status(500).json({ error: 'Unable to load your blocked list right now.' });
+  }
+});
+
+// Block someone. Existing follows between you are removed. Safe to repeat.
+app.post('/api/blocks/:username', auth, async (req, res) => {
+  try {
+    const target = await User.findOne({ username: req.params.username });
+    if (!target) return res.status(404).json({ error: 'User not found' });
+    if (target.id === req.userId) return res.status(400).json({ error: "You can't block yourself." });
+    if (moderatorUserIds.has(target.id)) return res.status(400).json({ error: "This account can't be blocked." });
+
+    const existing = await Block.findOne({ blockerId: req.userId, blockedId: target.id });
+    if (!existing) {
+      if ((await Block.find({ blockerId: req.userId })).length >= MAX_BLOCKS) {
+        return res.status(400).json({ error: `You can block up to ${MAX_BLOCKS} people. Unblock someone first.` });
+      }
+      await Block.create({ blockerId: req.userId, blockedId: target.id, createdAt: Date.now() });
+
+      // Remove follows in both directions and keep the counters right
+      for (const [followerId, followingId] of [[req.userId, target.id], [target.id, req.userId]]) {
+        const follow = await Follow.findOne({ followerId, followingId });
+        if (follow) {
+          await Follow.findOneAndDelete({ _id: follow.id });
+          await User.findByIdAndUpdate(followingId, { $inc: { followers: -1 } });
+          await User.findByIdAndUpdate(followerId, { $inc: { following: -1 } });
+        }
+      }
+    }
+    res.json({ blocked: true, user: blockedPerson(target, existing ? existing.createdAt : Date.now()) });
+  } catch (err) {
+    res.status(500).json({ error: 'Unable to block this person right now.' });
+  }
+});
+
+app.delete('/api/blocks/:username', auth, async (req, res) => {
+  try {
+    const target = await User.findOne({ username: req.params.username });
+    if (!target) return res.status(404).json({ error: 'User not found' });
+    const existing = await Block.findOne({ blockerId: req.userId, blockedId: target.id });
+    if (existing) await Block.findOneAndDelete({ _id: existing.id });
+    res.json({ blocked: false });
+  } catch (err) {
+    res.status(500).json({ error: 'Unable to unblock this person right now.' });
+  }
+});
+
 // ================= ARTWORKS ROUTES =================
 const escapeRegex = (value) => String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
@@ -2275,6 +2374,11 @@ app.get('/api/artworks', async (req, res) => {
     const sortKey = String(sort || '');
     const dbSort = ARTWORK_SORTS[sortKey] || (sortKey.startsWith('price_') ? { createdAt: -1 } : { pinned: -1, createdAt: -1 });
     let artworks = await Artwork.find(filter).sort(dbSort);
+    const listViewerId = optionalUserId(req);
+    if (listViewerId && !artistId) {
+      const hidden = await blockedIdsFor(listViewerId);
+      if (hidden.size) artworks = artworks.filter(a => !hidden.has(String(a.artistId)));
+    }
 
     const hasPrice = (a) => typeof a.price === 'number' && Number.isFinite(a.price);
     // A price filter only matches pieces that actually have a price (the offline store treats null as 0)
@@ -2580,7 +2684,9 @@ app.get('/api/artworks/:id/image', async (req, res) => {
 app.get('/api/artworks/:id/comments', async (req, res) => {
   try {
     const list = await Comment.find({ artworkId: req.params.id }).sort({ createdAt: 1 });
-    res.json(list.map(c => c.toJSON()));
+    const viewerId = optionalUserId(req);
+    const hidden = viewerId ? await blockedIdsFor(viewerId) : new Set();
+    res.json(list.filter(c => !hidden.has(String(c.userId))).map(c => c.toJSON()));
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -2590,6 +2696,8 @@ app.post('/api/artworks/:id/comments', auth, async (req, res) => {
   try {
     const artwork = await Artwork.findById(req.params.id);
     if (!artwork) return res.status(404).json({ error: 'Artwork not found' });
+
+    if (await isBlockedEitherWay(req.userId, artwork.artistId)) return res.status(403).json({ error: "You can't comment on this artwork." });
 
     const user = await User.findById(req.userId);
     const textError = validateText(req.body.text, 'Comment', 600, { required: true, multiline: true });
@@ -2614,6 +2722,7 @@ app.post('/api/artworks/:id/comments', auth, async (req, res) => {
       if (parent.parentId) {
         parent = await Comment.findById(parent.parentId) || parent;
       }
+      if (await isBlockedEitherWay(req.userId, parent.userId)) return res.status(403).json({ error: "You can't reply to this note." });
       parentId = parent.id;
       pin = {};
     }
@@ -2680,8 +2789,9 @@ app.get('/api/messages/conversations', auth, async (req, res) => {
     }
     const people = threads.size ? await User.find({ _id: { $in: [...threads.keys()] } }) : [];
     const byId = new Map(people.map(u => [u.id, u]));
+    const hidden = await blockedIdsFor(req.userId);
     const list = [...threads.values()]
-      .filter(t => byId.has(t.otherId))
+      .filter(t => byId.has(t.otherId) && !hidden.has(String(t.otherId)))
       .map(t => ({
         user: publicPerson(byId.get(t.otherId)),
         lastMessage: { text: t.last.text, createdAt: t.last.createdAt, fromMe: t.last.senderId === req.userId },
@@ -2696,7 +2806,8 @@ app.get('/api/messages/conversations', auth, async (req, res) => {
 app.get('/api/messages/unread-count', auth, async (req, res) => {
   try {
     const unread = await Message.find({ recipientId: req.userId, read: false });
-    res.json({ count: unread.length });
+    const hidden = await blockedIdsFor(req.userId);
+    res.json({ count: unread.filter(m => !hidden.has(String(m.senderId))).length });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -2724,6 +2835,7 @@ app.post('/api/messages/with/:username', auth, limitAuthRequests(30, 60 * 1000),
     const other = await User.findOne({ username: req.params.username });
     if (!other) return res.status(404).json({ error: 'User not found' });
     if (other.id === req.userId) return res.status(400).json({ error: 'You cannot message yourself' });
+    if (await isBlockedEitherWay(req.userId, other.id)) return res.status(403).json({ error: "You can't message this person." });
     const textError = validateText(req.body.text, 'Message', 1000, { required: true, multiline: true });
     if (textError) return res.status(400).json({ error: textError });
     const message = await Message.create({
@@ -2824,7 +2936,8 @@ app.get('/api/feed', auth, async (req, res) => {
     // Paged by createdAt (newest first) so a page stays small however many artworks exist.
     const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 8, 1), 20);
     const before = Number(req.query.before);
-    const query = { artistId: { $ne: req.userId } };
+    const hiddenArtists = await blockedIdsFor(req.userId);
+    const query = { artistId: { $nin: [req.userId, ...hiddenArtists] } };
     if (Number.isFinite(before) && before > 0) query.createdAt = { $lt: before };
 
     const rows = await Artwork.find(query).sort({ createdAt: -1 }).limit(limit + 1);
@@ -2956,9 +3069,14 @@ app.get('/api/notifications', auth, async (req, res) => {
       ? ['purchase', 'new_artwork', 'reply', 'price_drop', 'now_available', 'commission', 'review_reply', 'verification', 'challenge']
       : ['like', 'comment', 'reply', 'sale', 'follow', 'feature', 'new_artwork', 'purchase', 'price_drop', 'now_available', 'commission', 'collab_invite', 'collab_response', 'review', 'review_reply', 'verification', 'challenge'];
     const list = await Notification.find({ userId: req.userId, type: { $in: types } }).sort({ createdAt: -1 }).limit(50);
+    // Nothing from people you blocked, or who blocked you, shows up
+    const hiddenIds = await blockedBothWays(req.userId);
+    const hiddenPeople = hiddenIds.size ? await User.find({ _id: { $in: [...hiddenIds] } }) : [];
+    const hiddenUsernames = new Set(hiddenPeople.map(person => person.username));
+    const visible = list.filter(n => !n.actorUsername || !hiddenUsernames.has(n.actorUsername));
     const invites = await CollabInvite.find({ userId: req.userId });
     const inviteStatusByArtwork = new Map(invites.map(invite => [String(invite.artworkId), invite.status]));
-    res.json(list.map(n => {
+    res.json(visible.map(n => {
       const json = n.toJSON();
       if (json.type === 'collab_invite') json.inviteStatus = inviteStatusByArtwork.get(String(json.targetId)) || 'removed';
       return json;
