@@ -5,12 +5,11 @@ import { api } from '../utils/api';
 import { useAuth } from '../context/AuthContext';
 import Avatar from '../components/Avatar';
 import AvatarPicker from '../components/AvatarPicker';
-import AvatarCropper from '../components/AvatarCropper';
+import AvatarCropModal from '../components/AvatarCropModal';
 import VerificationCard from '../components/VerificationCard';
 import EmailPreferences from '../components/EmailPreferences';
 import BlockedUsers from '../components/BlockedUsers';
 import { AVATAR_PRESETS } from '../utils/avatarPresets';
-import { loadAvatarSource, renderAvatarCrop } from '../utils/prepareAvatarImage';
 import './Settings.css';
 
 const TABS = [
@@ -47,7 +46,7 @@ export default function Settings() {
   const [loading, setLoading] = useState(false);
   const [avatarBusy, setAvatarBusy] = useState(false);
   const [avatarError, setAvatarError] = useState('');
-  const [cropSource, setCropSource] = useState(null);
+  const [cropFile, setCropFile] = useState(null);
   const fileInputRef = useRef(null);
 
   useEffect(() => {
@@ -99,39 +98,32 @@ export default function Settings() {
     }
   };
 
-  const handleAvatarUpload = async (event) => {
-    const file = event.target.files?.[0];
-    event.target.value = '';
-    if (!file) return;
-    setAvatarError('');
-    try {
-      setCropSource(await loadAvatarSource(file));
-    } catch (err) {
-      setAvatarError(err.message || 'Unable to open this photo.');
-    }
-  };
+const handleAvatarUpload = (event) => {
+  const file = event.target.files?.[0];
+  event.target.value = '';
+  if (!file) return;
+  setAvatarError('');
+  setCropFile(file);
+};
 
-  const handleCropApply = async (crop) => {
-    if (!cropSource) return;
-    setAvatarBusy(true);
-    setAvatarError('');
-    try {
-      const avatar = await renderAvatarCrop(cropSource.image, crop);
-      const updated = await api.patch('/users/me', {
-        avatar,
-        avatarSeed: user.avatarSeed || AVATAR_PRESETS[0].id
-      });
-      updateUser(updated);
-      setCropSource(null);
-    } catch (err) {
-      setCropSource(null);
-      setAvatarError(err.message || 'Unable to upload this photo.');
-    } finally {
-      setAvatarBusy(false);
-    }
-  };
-
-  const handleCropCancel = () => { if (!avatarBusy) setCropSource(null); };
+const handleCropSave = async (avatar) => {
+  setAvatarBusy(true);
+  setAvatarError('');
+  try {
+    const updated = await api.patch('/users/me', {
+      avatar,
+      avatarSeed: user.avatarSeed || AVATAR_PRESETS[0].id
+    });
+    updateUser(updated);
+    setCropFile(null);
+  } catch (err) {
+    setCropFile(null);
+    setAvatarError(err.message || 'Unable to upload this photo.');
+  } finally {
+    setAvatarBusy(false);
+  }
+};
+  const handleCropCancel = () => setCropFile(null);
 
   if (!user) return null;
 
@@ -242,15 +234,9 @@ export default function Settings() {
                   </button>
                   {avatarError && <p className="settings-avatar-error" role="alert">{avatarError}</p>}
                 </div>
-                {cropSource && (
-                  <AvatarCropper
-                    image={cropSource.image}
-                    src={cropSource.src}
-                    busy={avatarBusy}
-                    onCancel={handleCropCancel}
-                    onApply={handleCropApply}
-                  />
-                )}
+                {cropFile && (
+  <AvatarCropModal file={cropFile} onCancel={handleCropCancel} onSave={handleCropSave} />
+)}
 
                 <div className="form-group">
                   <label>Cover Gradient</label>
