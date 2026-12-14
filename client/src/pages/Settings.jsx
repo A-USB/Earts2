@@ -9,6 +9,7 @@ import AvatarCropModal from '../components/AvatarCropModal';
 import VerificationCard from '../components/VerificationCard';
 import EmailPreferences from '../components/EmailPreferences';
 import BlockedUsers from '../components/BlockedUsers';
+import TwoFactorCard from '../components/TwoFactorCard';
 import { AVATAR_PRESETS } from '../utils/avatarPresets';
 import './Settings.css';
 
@@ -286,6 +287,8 @@ const handleCropSave = async (avatar) => {
               <div className="settings-section">
                 <h3>Security</h3>
                 <p className="section-desc">Manage your password and account security.</p>
+                <h4 className="tf-heading">Two-step verification</h4>
+                <TwoFactorCard />
                 <div className="form-group">
                   <label>Current Password</label>
                   <input type="password" placeholder="••••••••" />
