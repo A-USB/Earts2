@@ -19,6 +19,15 @@ const userSchema = new mongoose.Schema({
   tags: [{ type: String }],
   tools: [{ type: String }],
   availableFor: [{ type: String }],
+  // Two-step verification. The secret is stored encrypted, backup codes as keyed hashes. Never sent to clients (see toJSON).
+  twoFactor: {
+    enabled: { type: Boolean, default: false },
+    secret: { type: String, default: null },
+    pending: { type: String, default: null },
+    backupCodes: { type: [String], default: [] },
+    lastUsedStep: { type: Number, default: null },
+    enabledAt: { type: Number, default: null }
+  },
   // Email notification opt-ins (all off until the person turns them on in Settings)
   emailPrefs: {
     messages: { type: Boolean, default: false },
@@ -43,6 +52,7 @@ const userSchema = new mongoose.Schema({
       delete ret.password;
       delete ret.passwordResetTokenHash;
       delete ret.passwordResetExpiresAt;
+      delete ret.twoFactor;
       return ret;
     }
   }

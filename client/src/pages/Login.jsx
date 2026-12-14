@@ -5,6 +5,7 @@ import { useAuth } from '../context/AuthContext';
 import { EartsLogo } from '../components/EartsLogo';
 import ThemeToggle from '../components/ThemeToggle';
 import GoogleAuthButton from '../components/GoogleAuthButton';
+import TwoFactorStep from '../components/TwoFactorStep';
 import './Auth.css';
 
 export default function Login() {
@@ -12,6 +13,7 @@ export default function Login() {
   const [showPass, setShowPass] = useState(false);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+  const [challenge, setChallenge] = useState(null); // set when the account needs a two-step code
   const { login } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
@@ -24,7 +26,8 @@ export default function Login() {
     e.preventDefault();
     setLoading(true); setError('');
     try {
-      await login(form.email, form.password);
+      const data = await login(form.email, form.password);
+      if (data.twoFactorRequired) { setChallenge(data.challengeToken); return; }
       navigate(returnTo || '/feed', { replace: true });
     } catch (err) { setError(err.message); }
     finally { setLoading(false); }
@@ -53,10 +56,17 @@ export default function Login() {
           </div>
         </div>
         <div className="auth-right">
+          {challenge ? (
+            <TwoFactorStep
+              challengeToken={challenge}
+              onDone={() => navigate(returnTo || '/feed', { replace: true })}
+              onCancel={() => { setChallenge(null); setError(''); }}
+            />
+          ) : (<>
           <h2>Welcome Back</h2>
           <p className="auth-subtitle">Sign in to your Earts account</p>
 
-          <GoogleAuthButton onError={setError} redirectTo={returnTo} mode="signin" />
+          <GoogleAuthButton onError={setError} onTwoFactor={setChallenge} redirectTo={returnTo} mode="signin" />
 
           <div className="auth-divider"><span>or sign in with email</span></div>
 
@@ -87,6 +97,7 @@ export default function Login() {
           <p className="auth-switch">
             Don't have an account? <Link to="/signup">Join Earts for free.</Link>
           </p>
+          </>)}
         </div>
       </div>
     </div>

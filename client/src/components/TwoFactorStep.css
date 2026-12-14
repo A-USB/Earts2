@@ -1,0 +1,9 @@
+.tfs { display: flex; flex-direction: column; gap: 4px; }
+.tfs-icon { display: grid; place-items: center; width: 52px; height: 52px; margin-bottom: 10px; border-radius: 16px; background: var(--primary-light); color: var(--primary); }
+.tfs h2 { margin: 0 0 6px; }
+.tfs-sub { margin: 0 0 18px; font-size: 14px; line-height: 1.6; color: var(--text-mid); }
+.tfs-digits { font-size: 22px; letter-spacing: .3em; text-align: center; font-variant-numeric: tabular-nums; }
+.tfs-links { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; margin-top: 18px; }
+.tfs-links button { display: inline-flex; align-items: center; gap: 6px; padding: 0; background: none; color: var(--primary); font-size: 13.5px; font-weight: 600; cursor: pointer; }
+.tfs-links button:hover { text-decoration: underline; }
+[data-theme="dark"] .tfs-links button { color: #C9C2FF; }

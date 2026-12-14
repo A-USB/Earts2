@@ -115,6 +115,7 @@ class MemoryDoc {
     if (copy.password) delete copy.password;
     delete copy.passwordResetTokenHash;
     delete copy.passwordResetExpiresAt;
+    delete copy.twoFactor;
     return copy;
   }
 

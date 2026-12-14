@@ -6,7 +6,7 @@ import { useAuth } from '../context/AuthContext';
 const GOOGLE_TEXT = { signin: 'signin_with', signup: 'signup_with', continue: 'continue_with' };
 const GOOGLE_LABEL = { signin: 'Sign in with Google', signup: 'Sign up with Google', continue: 'Continue with Google' };
 
-export default function GoogleAuthButton({ accountType = 'artist', role = 'Artist', onError, redirectTo, mode = 'continue' }) {
+export default function GoogleAuthButton({ accountType = 'artist', role = 'Artist', onError, onTwoFactor, redirectTo, mode = 'continue' }) {
   const { loginWithGoogle } = useAuth();
   const navigate = useNavigate();
   const buttonRef = useRef(null);
@@ -23,13 +23,18 @@ export default function GoogleAuthButton({ accountType = 'artist', role = 'Artis
     setLoading(true);
     try {
       const result = await loginWithGoogle({ credential, accountType, role });
+      if (result.twoFactorRequired) {
+        if (onTwoFactor) onTwoFactor(result.challengeToken);
+        else onError?.('This account uses two-step verification. Please sign in from the Sign in page.');
+        return;
+      }
       navigate(result.isNewUser ? '/choose-avatar' : (redirectTo || '/feed'));
     } catch (error) {
       onError?.(error.message || 'Google sign-in failed. Please try again.');
     } finally {
       setLoading(false);
     }
-  }, [accountType, loginWithGoogle, navigate, onError, role, redirectTo]);
+  }, [accountType, loginWithGoogle, navigate, onError, onTwoFactor, role, redirectTo]);
 
   useEffect(() => {
     if (!googleClientId || !buttonRef.current) return undefined;
