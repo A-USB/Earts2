@@ -37,6 +37,7 @@ const {
 } = require('./db');
 
 const { registerModelHook } = require('./memoryStore');
+const twoFactor = require('./twoFactor');
 const { createEmailNotifier, CATEGORIES: EMAIL_CATEGORIES, resolvePrefs, maskEmail } = require('./emailNotifier');
 
 const app = express();
@@ -320,6 +321,8 @@ app.post('/api/auth/login', limitAuthRequests(10, 15 * 60 * 1000), async (req, r
     const valid = await bcrypt.compare(password, user.password);
     if (!valid) return res.status(401).json({ error: 'Invalid credentials' });
 
+    if (readTwoFactor(user).enabled) return res.json({ twoFactorRequired: true, challengeToken: issueTwoFactorChallenge(user) });
+
     const token = jwt.sign({ id: user.id }, SECRET, { expiresIn: '7d' });
     res.json({ token, user: user.toJSON() });
   } catch (err) {
@@ -467,6 +470,10 @@ app.post('/api/auth/google', limitAuthRequests(20, 15 * 60 * 1000), async (req, 
         role: role || 'Artist',
         accountType: accountType === 'collector' ? 'collector' : 'artist'
       });
+    }
+
+    if (!isNewUser && readTwoFactor(user).enabled) {
+      return res.json({ twoFactorRequired: true, challengeToken: issueTwoFactorChallenge(user), isNewUser: false });
     }
 
     const token = jwt.sign({ id: user.id }, SECRET, { expiresIn: '7d' });
@@ -2309,6 +2316,196 @@ app.delete('/api/blocks/:username', auth, async (req, res) => {
     res.json({ blocked: false });
   } catch (err) {
     res.status(500).json({ error: 'Unable to unblock this person right now.' });
+  }
+});
+
+// ================= TWO-STEP VERIFICATION =================
+const TWO_FACTOR_MAX_FAILURES = 5;
+const TWO_FACTOR_LOCK_MS = 15 * 60 * 1000;
+const twoFactorFailures = new Map(); // userId -> { count, until }; resets on restart
+
+// The challenge token proves the password step passed. It uses a different secret and claim from session tokens,
+// so it can never be accepted as a login by the normal auth check.
+const twoFactorChallengeSecret = () => `${SECRET}:2fa-challenge`;
+function issueTwoFactorChallenge(user) {
+  return jwt.sign({ uid: user.id, purpose: '2fa' }, twoFactorChallengeSecret(), { expiresIn: '5m' });
+}
+
+function readTwoFactor(user) {
+  const raw = typeof user.toObject === 'function' ? user.toObject().twoFactor : user.twoFactor;
+  return { enabled: false, secret: null, pending: null, backupCodes: [], lastUsedStep: null, enabledAt: null, ...(raw || {}) };
+}
+
+function twoFactorLockedFor(userId) {
+  const record = twoFactorFailures.get(String(userId));
+  if (!record?.until) return 0;
+  if (record.until <= Date.now()) { twoFactorFailures.delete(String(userId)); return 0; }
+  return record.until - Date.now();
+}
+function twoFactorFailed(userId) {
+  const record = twoFactorFailures.get(String(userId)) || { count: 0 };
+  record.count += 1;
+  if (record.count >= TWO_FACTOR_MAX_FAILURES) { record.until = Date.now() + TWO_FACTOR_LOCK_MS; record.count = 0; }
+  twoFactorFailures.set(String(userId), record);
+}
+const twoFactorSucceeded = (userId) => twoFactorFailures.delete(String(userId));
+const lockMessage = (ms) => `Too many incorrect codes. Try again in ${Math.max(1, Math.ceil(ms / 60000))} minutes.`;
+
+// Accepts an authenticator code or an unused backup code. A code works once.
+async function checkSecondFactor(user, code) {
+  const state = readTwoFactor(user);
+  if (!state.enabled || !state.secret) return { ok: false };
+  const step = twoFactor.verifyTotp(twoFactor.decryptSecret(state.secret, SECRET), code, { lastUsedStep: state.lastUsedStep });
+  if (step !== null) {
+    user.twoFactor = { ...state, lastUsedStep: step };
+    await user.save();
+    return { ok: true, method: 'totp' };
+  }
+  const index = twoFactor.findBackupCode(code, state.backupCodes, SECRET);
+  if (index !== -1) {
+    const remaining = state.backupCodes.filter((_, i) => i !== index);
+    user.twoFactor = { ...state, backupCodes: remaining };
+    await user.save();
+    return { ok: true, method: 'backup', remaining: remaining.length };
+  }
+  return { ok: false };
+}
+
+const newBackupCodes = () => {
+  const codes = twoFactor.generateBackupCodes(8);
+  return { codes, hashes: codes.map(code => twoFactor.hashBackupCode(code, SECRET)) };
+};
+
+// Step 2 of signing in
+app.post('/api/auth/2fa', limitAuthRequests(10, 15 * 60 * 1000), async (req, res) => {
+  try {
+    const { challengeToken, code } = req.body || {};
+    let payload;
+    try { payload = jwt.verify(String(challengeToken || ''), twoFactorChallengeSecret()); } catch { payload = null; }
+    if (!payload || payload.purpose !== '2fa' || !payload.uid) return res.status(401).json({ error: 'Your sign-in session expired. Please sign in again.' });
+
+    const user = await User.findById(payload.uid).catch(() => null);
+    if (!user || !readTwoFactor(user).enabled) return res.status(401).json({ error: 'Your sign-in session expired. Please sign in again.' });
+
+    const locked = twoFactorLockedFor(user.id);
+    if (locked) return res.status(429).json({ error: lockMessage(locked) });
+
+    const result = await checkSecondFactor(user, code);
+    if (!result.ok) {
+      twoFactorFailed(user.id);
+      return res.status(401).json({ error: 'That code is not correct.' });
+    }
+    twoFactorSucceeded(user.id);
+    const token = jwt.sign({ id: user.id }, SECRET, { expiresIn: '7d' });
+    res.json({ token, user: user.toJSON(), backupCodesRemaining: result.method === 'backup' ? result.remaining : undefined });
+  } catch (err) {
+    res.status(500).json({ error: 'Unable to verify your code right now.' });
+  }
+});
+
+app.get('/api/2fa/status', auth, async (req, res) => {
+  try {
+    const user = await User.findById(req.userId);
+    if (!user) return res.status(404).json({ error: 'User not found' });
+    const state = readTwoFactor(user);
+    res.json({ enabled: state.enabled, enabledAt: state.enabledAt, backupCodesRemaining: state.enabled ? state.backupCodes.length : 0, requiresPassword: Boolean(user.password) });
+  } catch (err) {
+    res.status(500).json({ error: 'Unable to load your security settings right now.' });
+  }
+});
+
+// Start setup: creates a secret that only takes effect once a code from the app is confirmed
+app.post('/api/2fa/setup', auth, limitAuthRequests(10, 15 * 60 * 1000), async (req, res) => {
+  try {
+    const user = await User.findById(req.userId);
+    if (!user) return res.status(404).json({ error: 'User not found' });
+    const state = readTwoFactor(user);
+    if (state.enabled) return res.status(400).json({ error: 'Two-step verification is already on.' });
+
+    const secret = twoFactor.generateSecret();
+    user.twoFactor = { ...state, pending: twoFactor.encryptSecret(secret, SECRET) };
+    await user.save();
+    res.json({ secret, otpauthUrl: twoFactor.otpauthUrl({ secret, account: user.email || user.username }) });
+  } catch (err) {
+    res.status(500).json({ error: 'Unable to start setup right now.' });
+  }
+});
+
+app.post('/api/2fa/enable', auth, limitAuthRequests(10, 15 * 60 * 1000), async (req, res) => {
+  try {
+    const user = await User.findById(req.userId);
+    if (!user) return res.status(404).json({ error: 'User not found' });
+    const state = readTwoFactor(user);
+    if (state.enabled) return res.status(400).json({ error: 'Two-step verification is already on.' });
+    if (!state.pending) return res.status(400).json({ error: 'Start setup first.' });
+
+    const locked = twoFactorLockedFor(user.id);
+    if (locked) return res.status(429).json({ error: lockMessage(locked) });
+
+    const step = twoFactor.verifyTotp(twoFactor.decryptSecret(state.pending, SECRET), req.body?.code);
+    if (step === null) {
+      twoFactorFailed(user.id);
+      return res.status(400).json({ error: 'That code is not correct. Make sure the time on your phone is automatic, then try the next code.' });
+    }
+    twoFactorSucceeded(user.id);
+    const { codes, hashes } = newBackupCodes();
+    user.twoFactor = { enabled: true, secret: state.pending, pending: null, backupCodes: hashes, lastUsedStep: step, enabledAt: Date.now() };
+    await user.save();
+    res.json({ enabled: true, backupCodes: codes });
+  } catch (err) {
+    res.status(500).json({ error: 'Unable to turn on two-step verification right now.' });
+  }
+});
+
+// Turning it off or replacing backup codes needs your password (if you have one) and a current code
+async function confirmSensitiveChange(req, res) {
+  const user = await User.findById(req.userId);
+  if (!user) { res.status(404).json({ error: 'User not found' }); return null; }
+  if (!readTwoFactor(user).enabled) { res.status(400).json({ error: 'Two-step verification is not on.' }); return null; }
+
+  const locked = twoFactorLockedFor(user.id);
+  if (locked) { res.status(429).json({ error: lockMessage(locked) }); return null; }
+
+  if (user.password) {
+    const password = typeof req.body?.password === 'string' ? req.body.password : '';
+    if (!password || !(await bcrypt.compare(password, user.password))) {
+      twoFactorFailed(user.id);
+      res.status(401).json({ error: 'Your password is not correct.' });
+      return null;
+    }
+  }
+  const result = await checkSecondFactor(user, req.body?.code);
+  if (!result.ok) {
+    twoFactorFailed(user.id);
+    res.status(401).json({ error: 'That code is not correct.' });
+    return null;
+  }
+  twoFactorSucceeded(user.id);
+  return user;
+}
+
+app.post('/api/2fa/disable', auth, limitAuthRequests(10, 15 * 60 * 1000), async (req, res) => {
+  try {
+    const user = await confirmSensitiveChange(req, res);
+    if (!user) return;
+    user.twoFactor = { enabled: false, secret: null, pending: null, backupCodes: [], lastUsedStep: null, enabledAt: null };
+    await user.save();
+    res.json({ enabled: false });
+  } catch (err) {
+    res.status(500).json({ error: 'Unable to turn off two-step verification right now.' });
+  }
+});
+
+app.post('/api/2fa/backup-codes', auth, limitAuthRequests(10, 15 * 60 * 1000), async (req, res) => {
+  try {
+    const user = await confirmSensitiveChange(req, res);
+    if (!user) return;
+    const { codes, hashes } = newBackupCodes();
+    user.twoFactor = { ...readTwoFactor(user), backupCodes: hashes };
+    await user.save();
+    res.json({ backupCodes: codes });
+  } catch (err) {
+    res.status(500).json({ error: 'Unable to create new backup codes right now.' });
   }
 });
 
