@@ -9,6 +9,8 @@ import { api } from '../utils/api';
 import { useAuth } from '../context/AuthContext';
 import Avatar from '../components/Avatar';
 import TagInput from '../components/TagInput';
+import WatermarkControls, { useWatermarkSettings } from '../components/WatermarkControls';
+import { applyWatermark } from '../utils/watermark';
 import { CATEGORIES, buildArtworkPayload, emptyArtworkForm, validateArtwork } from '../utils/artwork';
 import { ACCEPT_ATTR, formatBytes, processArtworkFile } from '../utils/artworkImage';
 import './UploadArtwork.css';
@@ -114,6 +116,7 @@ export default function UploadArtwork() {
   const [collabSearch, setCollabSearch] = useState('');
   const [collaborators, setCollaborators] = useState([]);
   const [tags, setTags] = useState([]);
+  const watermark = useWatermarkSettings(user);
   const [selectedRole, setSelectedRole] = useState('Co-Creator');
   const [showCollabDropdown, setShowCollabDropdown] = useState(false);
 
@@ -275,7 +278,9 @@ export default function UploadArtwork() {
     setError('');
 
     try {
-      const payload = buildArtworkPayload(form, imageData, collaborators, tags);
+      // The watermark is drawn in just before publishing (skipped for animated GIFs)
+      const finalImage = watermark.enabled ? await applyWatermark(imageData, watermark.settings) : imageData;
+      const payload = buildArtworkPayload(form, finalImage, collaborators, tags);
       const artwork = await api.post('/artworks', payload);
       navigate(`/artwork/${artwork.id}`);
     } catch (err) {
@@ -376,6 +381,8 @@ export default function UploadArtwork() {
                   )}
                 </div>
               )}
+
+              {imageData && <WatermarkControls source={imageData} watermark={watermark} />}
 
               {/* Multi-Category Accent Color Palette & Interactive Spectrum Studio */}
               <div className="color-picker-section">
