@@ -33,6 +33,7 @@ export const AuthProvider = ({ children }) => {
 
   const login = async (email, password) => {
     const data = await api.post('/auth/login', { email, password });
+    if (data.twoFactorRequired) return data; // second step: see completeTwoFactor
     localStorage.setItem('earts_token', data.token);
     localStorage.setItem('earts_user', JSON.stringify(data.user));
     setUser(data.user);
@@ -49,6 +50,16 @@ export const AuthProvider = ({ children }) => {
 
   const loginWithGoogle = async (googleData) => {
     const data = await api.post('/auth/google', googleData);
+    if (data.twoFactorRequired) return data;
+    localStorage.setItem('earts_token', data.token);
+    localStorage.setItem('earts_user', JSON.stringify(data.user));
+    setUser(data.user);
+    return data;
+  };
+
+  // Finishes a sign-in that asked for a code from the authenticator app (or a backup code)
+  const completeTwoFactor = async (challengeToken, code) => {
+    const data = await api.post('/auth/2fa', { challengeToken, code });
     localStorage.setItem('earts_token', data.token);
     localStorage.setItem('earts_user', JSON.stringify(data.user));
     setUser(data.user);
@@ -68,7 +79,7 @@ export const AuthProvider = ({ children }) => {
   });
 
   return (
-    <AuthContext.Provider value={{ user, loading, login, register, loginWithGoogle, logout, updateUser }}>
+    <AuthContext.Provider value={{ user, loading, login, register, loginWithGoogle, completeTwoFactor, logout, updateUser }}>
       {children}
     </AuthContext.Provider>
   );
