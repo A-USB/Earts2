@@ -4,12 +4,17 @@ import { X, ImagePlus, SlidersHorizontal } from 'lucide-react';
 import { api } from '../utils/api';
 import { CATEGORIES, buildArtworkPayload, emptyArtworkForm, validateArtwork } from '../utils/artwork';
 import ImageDropzone from './ImageDropzone';
+import WatermarkControls, { useWatermarkSettings } from './WatermarkControls';
+import { applyWatermark } from '../utils/watermark';
+import { useAuth } from '../context/AuthContext';
 import './CreatePostModal.css';
 
 // "Hang something new": the quick way to put a piece on the wall. It runs on the same
 // image processing, rules and payload as the full Upload page, and can hand its draft over to it.
 export default function CreatePostModal({ onClose, onPosted }) {
   const navigate = useNavigate();
+  const { user } = useAuth();
+  const watermark = useWatermarkSettings(user);
   const [form, setForm] = useState(emptyArtworkForm());
   const [image, setImage] = useState(null);
   const [loading, setLoading] = useState(false);
@@ -31,7 +36,8 @@ export default function CreatePostModal({ onClose, onPosted }) {
     setLoading(true);
     setError('');
     try {
-      const artwork = await api.post('/artworks', buildArtworkPayload(form, image.dataUrl));
+      const finalImage = watermark.enabled ? await applyWatermark(image.dataUrl, watermark.settings) : image.dataUrl;
+      const artwork = await api.post('/artworks', buildArtworkPayload(form, finalImage));
       onPosted?.(artwork);
     } catch (err) {
       setError(err.message || 'Unable to post right now. Please try again.');
@@ -55,6 +61,7 @@ export default function CreatePostModal({ onClose, onPosted }) {
           {error && <div className="auth-error" role="alert">{error}</div>}
 
           <ImageDropzone image={image} onChange={handleImage} />
+          {image && <WatermarkControls source={image.dataUrl} watermark={watermark} />}
 
           <div className="form-group">
             <label htmlFor="cp-title">Title</label>
